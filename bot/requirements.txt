@@ -1,0 +1,6 @@
+python-telegram-bot==21.6
+yt-dlp==2024.11.18
+python-dotenv==1.0.1
+asyncpg==0.29.0
+requests==2.32.3
+pydantic==2.10.3
