@@ -1,24 +1,20 @@
 from __future__ import annotations
 
 import re
+import os
+import asyncio
 import logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 
 from bot.downloader import (
     fetch_metadata,
-    normalize_url,
+    download_media,
     pick_best_video_format,
     pick_best_audio_format,
     MediaMeta,
 )
-from bot.errors import (
-    DownloadFailed,
-    UnsupportedSource,
-    GeoRestricted,
-    AgeRestricted,
-)
-from bot.redis_queue import enqueue_job
+from bot.errors import DownloadFailed, UnsupportedSource, GeoRestricted, AgeRestricted
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +50,9 @@ async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     status = await msg.reply_text("🔎 Fetching metadata...")
     try:
-        meta: MediaMeta = fetch_metadata(url)
+        meta: MediaMeta = await asyncio.to_thread(fetch_metadata, url)
     except AgeRestricted:
-        await status.edit_text("🔞 This video is age-restricted and requires login.")
+        await status.edit_text("🔞 This video is age-restricted.")
         return
     except GeoRestricted:
         await status.edit_text("🌍 This video is region-locked.")
@@ -68,8 +64,8 @@ async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await status.edit_text(f"❌ Couldn't fetch that link.\n\nReason: {e}")
         return
     except Exception:
-        logger.exception("metadata fetch unexpected error")
-        await status.edit_text("❌ Couldn't fetch that link.\n\nReason: unsupported or unreachable source.")
+        logger.exception("metadata fetch error")
+        await status.edit_text("❌ Couldn't fetch that link.")
         return
 
     if meta.is_live:
@@ -91,6 +87,7 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
     if len(parts) < 2:
         return
     action = parts[1]
+
     if action == "cancel":
         await q.edit_message_text("❎ Cancelled.")
         return
@@ -99,14 +96,55 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
 
     url = parts[2]
     fmt = pick_best_video_format() if action == "video" else pick_best_audio_format()
-    job_id = enqueue_job(
-        chat_id=q.message.chat_id,
-        message_id=q.message.message_id,
-        url=url,
-        format_selector=fmt,
-        kind=action,
-    )
-    await q.edit_message_text(
-        f"📥 Queued ({action})...\n🆔 Job: `{job_id}`\nProgress update yahin aayega.",
-        parse_mode="Markdown",
-    )
+
+    status = await q.edit_message_text("📥 Downloading...")
+    out_dir = os.path.join(os.getcwd(), "temp")
+    os.makedirs(out_dir, exist_ok=True)
+
+    last_edit = [0.0]
+
+    def on_progress(d: dict):
+        if d.get("status") == "downloading":
+            done = d.get("downloaded_bytes", 0)
+            total = d.get("total_bytes") or 1
+            pct = min(100, int(done * 100 / total)) if total else 0
+            now = os.times().elapsed if hasattr(os.times(), "elapsed") else 0
+            # simple throttle by pct change
+            if pct >= last_edit[0] + 10:
+                last_edit[0] = pct
+                try:
+                    asyncio.run_coroutine_threadsafe(
+                        status.edit_text(f"📥 Downloading... {pct}%"), asyncio.get_event_loop()
+                    )
+                except Exception:
+                    pass
+
+    try:
+        path = await asyncio.to_thread(download_media, url, out_dir, fmt, None, action)
+    except Exception as e:
+        logger.exception("download failed")
+        await status.edit_text(f"❌ Download failed: {e}")
+        return
+
+    size_mb = os.path.getsize(path) / (1024 * 1024)
+    await status.edit_text(f"⬆️ Uploading to Telegram ({size_mb:.1f} MB)...")
+
+    try:
+        with open(path, "rb") as f:
+            if action == "audio":
+                await q.message.reply_audio(audio=f, caption=os.path.basename(path))
+            else:
+                await q.message.reply_video(
+                    video=f,
+                    caption=os.path.basename(path),
+                    supports_streaming=True,
+                )
+        await status.edit_text("✅ Done!")
+    except Exception as e:
+        logger.exception("upload failed")
+        await status.edit_text(f"❌ Upload failed: {e}")
+    finally:
+        try:
+            os.remove(path)
+        except Exception:
+            pass

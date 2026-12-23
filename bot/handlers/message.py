@@ -6,6 +6,9 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     if not msg:
         return
+    # commands ko skip karo — ROUTER handle karega
+    if msg.text and msg.text.startswith("/"):
+        return
     if msg.text and ("youtube.com" in msg.text or "youtu.be" in msg.text):
         await url_h.handle_url_message(update, context)
         return
