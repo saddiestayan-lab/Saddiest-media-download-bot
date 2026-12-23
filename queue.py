@@ -6,7 +6,12 @@ class Queue:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def _cmd(self, *args):
-        r = requests.post(self.url, headers=self.headers, json={"command": list(args)}, timeout=10)
+        r = requests.post(
+            self.url,
+            headers=self.headers,
+            json={"command": list(args)},
+            timeout=10
+        )
         return r.json()
 
     def push(self, key, value):
