@@ -141,7 +141,7 @@ def main():
         try:
             log.info("starting attempt %d", attempt)
             app = _build_app(cfg)
-            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES, close_loop=False)
+            app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES, close_loop=False)
             log.info("polling stopped cleanly, restarting...")
         except KeyboardInterrupt:
             log.info("stopped by user")
