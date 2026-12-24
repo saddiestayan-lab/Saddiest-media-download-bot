@@ -5,3 +5,5 @@ boto3
 asyncpg
 httpx
 python-dotenv
+numpy
+opencv-python-headless

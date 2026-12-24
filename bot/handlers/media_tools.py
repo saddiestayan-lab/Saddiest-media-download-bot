@@ -1,11 +1,11 @@
 from __future__ import annotations
-import os, asyncio, logging, subprocess, json
+import os, asyncio, logging, uuid, subprocess, json
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from bot.job_store import get_cached_file
-from bot import processor
 from bot.storage_b2 import upload_file, presigned_url
-import uuid
+from bot import processor
+from bot.watermark_remove import remove_moving_watermark_cv, _detect_corner_roi
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_MB = 48
@@ -20,27 +20,19 @@ def tools_keyboard(token: str):
          InlineKeyboardButton("🎞️ GIF", callback_data=f"mt:gif:{token}")],
         [InlineKeyboardButton("📸 Screenshot", callback_data=f"mt:shot:{token}"),
          InlineKeyboardButton("💧 Watermark", callback_data=f"mt:wm:{token}")],
-        [InlineKeyboardButton("🧽 Remove Watermark", callback_data=f"mt:delogo:{token}")],
+        [InlineKeyboardButton("🧽 AI Remove Watermark", callback_data=f"mt:delogo:{token}")],
     ])
 
 
-def _probe_dims(path: str):
-    try:
-        r = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", path], capture_output=True, text=True)
-        d = json.loads(r.stdout or "{}")
-        for s in d.get("streams", []):
-            if s.get("codec_type") == "video" and s.get("width"):
-                return int(s["width"]), int(s["height"])
-    except Exception:
-        pass
-    return 720, 1280
-
-
-def _delogo_run(src, x, y, w, h, out):
-    r = subprocess.run(["ffmpeg", "-y", "-i", src, "-vf", f"delogo=x={x}:y={y}:w={w}:h={h}", out], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr[-300:])
-    return out
+def _delogo_run(src, out):
+    import cv2
+    cap = cv2.VideoCapture(src)
+    ok, f = cap.read()
+    cap.release()
+    if ok and f is not None:
+        x, y, w, h = _detect_corner_roi(f)
+        return remove_moving_watermark_cv(src, out, roi=(x, y, w, h))
+    raise RuntimeError("No video frame")
 
 
 async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -63,21 +55,16 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     status = await q.message.reply_text("🛠️ Processing...")
     kind = "video"
     out = ""
-
     try:
         if op == "comp":
             out = os.path.join(out_dir, f"{base}_c.mp4")
-            await asyncio.wait_for(
-                asyncio.to_thread(processor.compress, src, out, 28),
-                timeout=180,
-            )
+            await asyncio.wait_for(asyncio.to_thread(processor.compress, src, out, 28), timeout=180)
             try:
                 if os.path.getsize(out) >= os.path.getsize(src):
                     os.remove(out)
                     out = src
             except Exception:
                 pass
-            kind = "video"
         elif op == "audio":
             out = os.path.join(out_dir, f"{base}.mp3")
             await asyncio.wait_for(asyncio.to_thread(processor.extract_audio, src, out), timeout=120)
@@ -85,7 +72,6 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif op == "trim":
             out = os.path.join(out_dir, f"{base}_t.mp4")
             await asyncio.wait_for(asyncio.to_thread(processor.trim, src, "0", "15", out), timeout=120)
-            kind = "video"
         elif op == "gif":
             out = os.path.join(out_dir, f"{base}.gif")
             await asyncio.wait_for(asyncio.to_thread(processor.to_gif, src, out), timeout=120)
@@ -97,19 +83,14 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif op == "wm":
             out = os.path.join(out_dir, f"{base}_w.mp4")
             await asyncio.wait_for(asyncio.to_thread(processor.watermark, src, "Saddiest Media DW", out), timeout=120)
-            kind = "video"
         elif op == "delogo":
-            w, h = _probe_dims(src)
-            bx, by = int(w * 0.72), int(h * 0.04)
-            bw, bh = int(w * 0.26), int(h * 0.10)
             out = os.path.join(out_dir, f"{base}_clean.mp4")
-            await asyncio.wait_for(asyncio.to_thread(_delogo_run, src, bx, by, bw, bh, out), timeout=120)
-            kind = "video"
+            await asyncio.wait_for(asyncio.to_thread(_delogo_run, src, out), timeout=300)
         else:
             await status.edit_text("❌ Unknown tool.")
             return
     except asyncio.TimeoutError:
-        await status.edit_text("⏱️ Processing timed out. Try a shorter file.")
+        await status.edit_text("⏱️ Processing timed out.")
         return
     except Exception as e:
         logger.exception("tool fail: %s", e)
@@ -128,9 +109,7 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if key:
             link = await asyncio.to_thread(presigned_url, key, 86400 * 3)
             if link:
-                await q.message.reply_text(
-                    f"✅ Result ready ({size_mb:.1f} MB)\n\n📥 Link (3 din valid):\n{link}"
-                )
+                await q.message.reply_text(f"✅ Result ready ({size_mb:.1f} MB)\n\n📥 Link (3 din valid):\n{link}")
                 await status.edit_text("✅ Done! (B2 link bheja)")
             else:
                 await status.edit_text("⚠️ Link generate failed.")
@@ -148,33 +127,22 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with open(out, "rb") as f:
             if kind == "video":
                 await asyncio.wait_for(
-                    q.message.reply_video(
-                        video=f, caption=f"🛠️ {op} result",
-                        supports_streaming=True,
-                        read_timeout=60, write_timeout=UPLOAD_TIMEOUT,
-                    ),
+                    q.message.reply_video(video=f, caption=f"🛠️ {op} result", supports_streaming=True, read_timeout=60, write_timeout=UPLOAD_TIMEOUT),
                     timeout=UPLOAD_TIMEOUT + 15,
                 )
             elif kind == "audio":
                 await asyncio.wait_for(
-                    q.message.reply_audio(
-                        audio=f, caption=f"🛠️ {op} result",
-                        read_timeout=60, write_timeout=UPLOAD_TIMEOUT,
-                    ),
+                    q.message.reply_audio(audio=f, caption=f"🛠️ {op} result", read_timeout=60, write_timeout=UPLOAD_TIMEOUT),
                     timeout=UPLOAD_TIMEOUT + 15,
                 )
             else:
                 await asyncio.wait_for(
-                    q.message.reply_photo(
-                        photo=f, caption=f"🛠️ {op} result",
-                        read_timeout=60, write_timeout=UPLOAD_TIMEOUT,
-                    ),
+                    q.message.reply_photo(photo=f, caption=f"🛠️ {op} result", read_timeout=60, write_timeout=UPLOAD_TIMEOUT),
                     timeout=UPLOAD_TIMEOUT + 15,
                 )
         await status.edit_text("✅ Done!")
     except asyncio.TimeoutError:
-        logger.warning("tool upload timeout: %s", op)
-        await status.edit_text("⚠️ Upload timed out (network slow). Try a smaller file.")
+        await status.edit_text("⚠️ Upload timed out.")
     except Exception as e:
         logger.exception("tool upload fail: %s", e)
         await status.edit_text("⚠️ Upload failed. Please try again.")

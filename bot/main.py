@@ -1,9 +1,6 @@
 from __future__ import annotations
-import asyncio
-import logging
-import os
-import time
-from telegram import Update
+import asyncio, logging, os, time
+from telegram import Update, BotCommand, MenuButtonCommands
 from telegram.ext import (
     ApplicationBuilder, MessageHandler, CallbackQueryHandler,
     CommandHandler, filters, ContextTypes,
@@ -13,13 +10,14 @@ from telegram.request import HTTPXRequest
 from bot.config import load_config
 from bot.logger import setup_logging
 from bot.middleware import RateLimiter
+from bot.db import init_db, log_error_db, get_errors_db, set_maintenance_db
+from bot.state_sync import restore_state, backup_state
+from bot.job_store import cleanup_expired, log_error, get_errors
 from bot.handlers import (
     start, help as help_h, message as msg_h, callbacks,
     history as hist_h, admin as admin_h, premium_pay,
     settings as st_h, user_extra,
 )
-from bot.job_store import cleanup_expired, get_active_jobs, log_error, get_errors
-from bot.state_sync import restore_state, backup_state
 
 log = setup_logging("INFO")
 
@@ -60,6 +58,7 @@ async def on_error(update, context: ContextTypes.DEFAULT_TYPE):
     log.exception("handler_error", exc_info=context.error)
     try:
         log_error(str(context.error), "handler")
+        await log_error_db(str(context.error), "handler")
     except Exception:
         pass
 
@@ -83,7 +82,6 @@ async def _cleanup_loop():
         await asyncio.sleep(1800)
 
 
-
 async def _state_backup_loop():
     while True:
         try:
@@ -94,15 +92,9 @@ async def _state_backup_loop():
 
 
 async def _post_init(app):
+    await asyncio.to_thread(restore_state)
+    await init_db()
     try:
-        await asyncio.to_thread(restore_state)
-        log.info("state restore complete")
-    except Exception as e:
-        log.warning("state restore error: %s", e)
-    asyncio.create_task(_cleanup_loop())
-    asyncio.create_task(_state_backup_loop())
-    try:
-        from telegram import BotCommand, MenuButtonCommands
         cmds = [
             BotCommand("start", "Start the bot"),
             BotCommand("help", "How to use"),
@@ -115,20 +107,15 @@ async def _post_init(app):
         ]
         await app.bot.set_my_commands(cmds)
         await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
-        log.info("commands + menu button set")
     except Exception as e:
         log.warning("menu setup fail: %s", e)
+    asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(_state_backup_loop())
 
 
 def _build_app(cfg):
-    req = HTTPXRequest(
-        connection_pool_size=8, connect_timeout=30.0,
-        read_timeout=180.0, write_timeout=180.0, pool_timeout=30.0,
-    )
-    get_updates_req = HTTPXRequest(
-        connection_pool_size=4, connect_timeout=30.0,
-        read_timeout=60.0, write_timeout=60.0, pool_timeout=30.0,
-    )
+    req = HTTPXRequest(connection_pool_size=8, connect_timeout=30.0, read_timeout=180.0, write_timeout=180.0, pool_timeout=30.0)
+    get_updates_req = HTTPXRequest(connection_pool_size=4, connect_timeout=30.0, read_timeout=60.0, write_timeout=60.0, pool_timeout=30.0)
     app = (
         ApplicationBuilder()
         .token(cfg.bot_token)
@@ -176,9 +163,7 @@ def main():
             log.info("starting attempt %d", attempt)
             app = _build_app(cfg)
             app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES, close_loop=False)
-            log.info("polling stopped cleanly, restarting...")
         except KeyboardInterrupt:
-            log.info("stopped by user")
             break
         except Exception as e:
             log.warning("network/runtime error: %s — retrying in 10s", e)
