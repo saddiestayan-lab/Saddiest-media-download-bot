@@ -1,6 +1,6 @@
-from bot.channel_store import get_channels, add_channel, del_channel, set_chat_id, is_enabled, set_enabled
 from __future__ import annotations
 import os, json, time, logging
+from bot.channel_store import get_channels, add_channel, del_channel, set_chat_id, is_enabled, set_enabled
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.premium import add_premium, remove_premium, is_premium
@@ -256,7 +256,6 @@ async def delchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def forcejoin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
-    from bot.channel_store import set_enabled, is_enabled
     args = (update.message.text or "").split()
     if len(args) < 2 or args[1].lower() not in ("on", "off"):
         await update.message.reply_text("Usage: /forcejoin on|off")
