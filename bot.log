@@ -1,0 +1,5 @@
+{"ts": "2026-12-24T03:52:25.748490+00:00", "level": "INFO", "msg": "bot starting", "cmd": "boot"}
+{"ts": "2026-12-24T03:52:25.749521+00:00", "level": "INFO", "msg": "starting attempt 1"}
+{"ts": "2026-12-24T03:52:28.034033+00:00", "level": "INFO", "msg": "HTTP Request: POST https://api.telegram.org/bot9014328076:AAH2XORgei52aQsmjYzFoLXlZsx7V6qISoE/getMe \"HTTP/1.1 200 OK\""}
+{"ts": "2026-12-24T03:52:28.442904+00:00", "level": "INFO", "msg": "HTTP Request: POST https://api.telegram.org/bot9014328076:AAH2XORgei52aQsmjYzFoLXlZsx7V6qISoE/deleteWebhook \"HTTP/1.1 200 OK\""}
+{"ts": "2026-12-24T03:52:28.453439+00:00", "level": "INFO", "msg": "Application started"}

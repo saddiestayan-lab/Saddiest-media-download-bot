@@ -1,23 +1,53 @@
 from __future__ import annotations
-import os, logging, time
+import json, os, time, logging
+
 logger = logging.getLogger(__name__)
-PREMIUM_USERS_FILE = os.path.join(os.getcwd(), "premium_users.txt")
+FILE = os.path.join(os.getcwd(), "premium.json")
 
-def _load() -> set[int]:
-    if not os.path.exists(PREMIUM_USERS_FILE):
-        return set()
-    with open(PREMIUM_USERS_FILE) as f:
-        return {int(x.strip()) for x in f if x.strip().isdigit()}
 
-def is_premium(user_id: int) -> bool:
-    return user_id in _load()
+def _load() -> dict[str, int]:
+    if not os.path.exists(FILE):
+        return {}
+    try:
+        with open(FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
 
-def add_premium(user_id: int) -> None:
-    s = _load(); s.add(user_id)
-    with open(PREMIUM_USERS_FILE, "w") as f:
-        f.write("\n".join(map(str, s)))
 
-def remove_premium(user_id: int) -> None:
-    s = _load(); s.discard(user_id)
-    with open(PREMIUM_USERS_FILE, "w") as f:
-        f.write("\n".join(map(str, s)))
+def _save(d: dict[str, int]) -> None:
+    try:
+        with open(FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception as e:
+        logger.warning("premium save fail: %s", e)
+
+
+def is_premium(uid: int) -> bool:
+    d = _load()
+    exp = int(d.get(str(uid), 0) or 0)
+    if exp and exp > time.time():
+        return True
+    if str(uid) in d:
+        d.pop(str(uid), None)
+        _save(d)
+    return False
+
+
+def add_premium(uid: int, days: int = 30) -> int:
+    d = _load()
+    exp = int(time.time()) + days * 86400
+    d[str(uid)] = exp
+    _save(d)
+    return exp
+
+
+def remove_premium(uid: int) -> None:
+    d = _load()
+    d.pop(str(uid), None)
+    _save(d)
+
+
+def premium_expiry(uid: int) -> int:
+    return int(_load().get(str(uid), 0) or 0)

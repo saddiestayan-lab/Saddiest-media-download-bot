@@ -1,84 +1,212 @@
 from __future__ import annotations
-import re, os, asyncio, logging
+import re, os, asyncio, logging, hashlib
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
-from bot.downloader import fetch_metadata, download_media, pick_best_video_format, pick_best_audio_format
+from bot.downloader import fetch_metadata, download_media, pick_best_audio_format
 from bot.errors import DownloadFailed, UnsupportedSource, GeoRestricted, AgeRestricted
+from bot.premium import is_premium
+from bot.limits import check_and_inc, remaining
+from bot.handlers.admin import is_banned, is_maintenance, log_error
 
 logger = logging.getLogger(__name__)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HIST_FILE = os.path.join(os.getcwd(), "history.txt")
+META_TIMEOUT = 25
+DL_TIMEOUT = 180
+_URL_CACHE: dict[str, str] = {}
+
+# ---------- professional error mapping ----------
+
+def _friendly_error(err: Exception) -> str:
+    """Raw technical error ko user-friendly message me badalta hai."""
+    msg = str(err).lower()
+    if any(k in msg for k in ("403", "forbidden", "sign in", "not a bot", "login", "blocked")):
+        return "⚠️ Server is busy right now.\nPlease try again in a few minutes."
+    if any(k in msg for k in ("timeout", "timed out")):
+        return "⏱️ Request timed out.\nPlease try again."
+    if "age" in msg:
+        return "🔞 This content is age-restricted and cannot be downloaded."
+    if any(k in msg for k in ("geo", "region", "country")):
+        return "🌍 This content is region-locked."
+    if any(k in msg for k in ("private", "unavailable", "unsupported", "not available")):
+        return "❌ This link is private or not supported."
+    if any(k in msg for k in ("format", "no video", "no audio")):
+        return "⚠️ Media format is not available for this link."
+    return "⚠️ Couldn't process this link right now.\nPlease try again later."
+
+async def _safe_edit(msg, text: str):
+    try:
+        await msg.edit_text(text[:1000])
+    except Exception:
+        pass
 
 def _extract_url(text: str):
     m = _URL_RE.search(text or "")
     return m.group(0) if m else None
 
-def _keyboard(url: str):
+def _short_token(url: str) -> str:
+    tok = hashlib.md5(url.encode("utf-8")).hexdigest()[:10]
+    _URL_CACHE[tok] = url
+    return tok
+
+def _keyboard(token: str):
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎬 Best Video", callback_data=f"dl:video:{url}")],
-        [InlineKeyboardButton("🎵 Audio Only", callback_data=f"dl:audio:{url}")],
+        [InlineKeyboardButton("🎬 Best Video", callback_data=f"dl:video:{token}")],
+        [InlineKeyboardButton("🎵 Audio Only", callback_data=f"dl:audio:{token}")],
         [InlineKeyboardButton("✖️ Cancel", callback_data="dl:cancel")],
     ])
 
 async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
-    if not msg or not msg.text: return
+    if not msg or not msg.text:
+        return
+    uid = update.effective_user.id if update.effective_user else 0
+    if is_banned(uid):
+        await msg.reply_text("🚫 You are banned.")
+        return
     url = _extract_url(msg.text)
     if not url:
         await msg.reply_text("❌ Invalid URL.")
         return
+
     status = await msg.reply_text("🔎 Fetching metadata...")
     try:
-        meta = await asyncio.to_thread(fetch_metadata, url)
-    except AgeRestricted:
-        await status.edit_text("🔞 Age-restricted."); return
-    except GeoRestricted:
-        await status.edit_text("🌍 Region-locked."); return
-    except UnsupportedSource:
-        await status.edit_text("❌ Unsupported or private URL."); return
+        meta = await asyncio.wait_for(asyncio.to_thread(fetch_metadata, url), timeout=META_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("metadata timeout: %s", url)
+        await _safe_edit(status, "⏱️ Request timed out.\nPlease try again.")
+        return
+    except AgeRestricted as e:
+        logger.warning("meta age: %s", e)
+        await _safe_edit(status, "🔞 This content is age-restricted.")
+        return
+    except GeoRestricted as e:
+        logger.warning("meta geo: %s", e)
+        await _safe_edit(status, "🌍 This content is region-locked.")
+        return
+    except UnsupportedSource as e:
+        logger.warning("meta unsupported: %s", e)
+        await _safe_edit(status, "❌ This link is private or not supported.")
+        return
     except DownloadFailed as e:
-        await status.edit_text(f"❌ {e}"); return
-    except Exception:
-        logger.exception("meta fail")
-        await status.edit_text("❌ Couldn't fetch."); return
+        logger.warning("meta failed: %s", e)
+        await _safe_edit(status, _friendly_error(e))
+        return
+    except Exception as e:
+        logger.exception("meta unexpected: %s", e)
+        await _safe_edit(status, "⚠️ Couldn't process this link right now.\nPlease try again later.")
+        return
+
     if meta.is_live:
-        await status.edit_text("🔴 Live not supported."); return
-    caption = f"📺 **{meta.title}**\n👤 {meta.uploader or 'Unknown'}\n⏱️ {meta.duration}s"
-    await status.edit_text(caption, parse_mode="Markdown", reply_markup=_keyboard(meta.canonical_url))
+        await _safe_edit(status, "🔴 Live streams are not supported.")
+        return
+
+    token = _short_token(meta.canonical_url)
+    caption = f"📺 {meta.title}\n👤 {meta.uploader or 'Unknown'}\n⏱️ {meta.duration}s"
+    await status.edit_text(caption[:1000], reply_markup=_keyboard(token))
 
 async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    if not q or not q.data: return
+    if not q or not q.data:
+        return
     await q.answer()
     parts = q.data.split(":", 2)
-    if len(parts) < 2: return
+    if len(parts) < 2:
+        return
     action = parts[1]
     if action == "cancel":
-        await q.edit_message_text("❎ Cancelled."); return
-    if action not in ("video", "audio") or len(parts) < 3: return
-    url = parts[2]
-    fmt = pick_best_video_format() if action == "video" else pick_best_audio_format()
-    status = await q.edit_message_text("📥 Downloading...")
-    out_dir = os.path.join(os.getcwd(), "temp"); os.makedirs(out_dir, exist_ok=True)
+        await _safe_edit(q.message, "❎ Cancelled.")
+        return
+    if action not in ("video", "audio") or len(parts) < 3:
+        return
+
+    key = parts[2]
+    url = _URL_CACHE.get(key) or key
+    uid = q.from_user.id
+    if is_banned(uid):
+        await _safe_edit(q.message, "🚫 You are banned.")
+        return
+    if is_maintenance() and uid != 8992135882:
+        await _safe_edit(q.message, "🔧 Bot is under maintenance. Please try again later.")
+        return
+    prem = is_premium(uid)
+    ok, rem = check_and_inc(uid, prem)
+    if not ok:
+        await _safe_edit(
+            q.message,
+            "⚠️ Daily limit reached.\nUpgrade to Premium for unlimited downloads: /premium"
+        )
+        return
+
+    kind = "audio" if action == "audio" else ("video1080" if prem else "video")
+    fmt = pick_best_audio_format() if action == "audio" else "video"
+    status = await q.message.reply_text("📥 Downloading...")
+    out_dir = os.path.join(os.getcwd(), "temp")
+    os.makedirs(out_dir, exist_ok=True)
+
     try:
-        path = await asyncio.to_thread(download_media, url, out_dir, fmt, None, action)
+        path = await asyncio.wait_for(
+            asyncio.to_thread(download_media, url, out_dir, fmt, None, kind),
+            timeout=DL_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("download timeout: %s", url)
+        await _safe_edit(status, "⏱️ Download timed out.\nPlease try again.")
+        return
     except Exception as e:
-        logger.exception("dl fail")
-        await status.edit_text(f"❌ Download failed: {e}"); return
-    size_mb = os.path.getsize(path)/(1024*1024)
-    await status.edit_text(f"⬆️ Uploading ({size_mb:.1f} MB)...")
-    try:
-        with open(path, "rb") as f:
-            if action == "audio":
-                await q.message.reply_audio(audio=f, caption=os.path.basename(path))
-            else:
-                await q.message.reply_video(video=f, caption=os.path.basename(path), supports_streaming=True)
-        await status.edit_text("✅ Done!")
+        logger.exception("download failed: %s", e)
+        await _safe_edit(status, _friendly_error(e))
+        return
+
+    if not path or not os.path.exists(path):
+        await _safe_edit(status, "⚠️ Couldn't download this media right now.\nPlease try again later.")
+        return
+
+    size_mb = os.path.getsize(path) / (1024 * 1024)
+    await _safe_edit(status, f"⬆️ Uploading ({size_mb:.1f} MB)...")
+
+    uploaded = False
+    last_err = None
+    for attempt in range(3):
+        try:
+            with open(path, "rb") as f:
+                if action == "audio":
+                    await asyncio.wait_for(
+                        q.message.reply_audio(
+                            audio=f,
+                            caption=os.path.basename(path)[:200],
+                            read_timeout=90,
+                            write_timeout=90,
+                        ),
+                        timeout=120,
+                    )
+                else:
+                    await asyncio.wait_for(
+                        q.message.reply_video(
+                            video=f,
+                            caption=os.path.basename(path)[:200],
+                            supports_streaming=True,
+                            read_timeout=90,
+                            write_timeout=90,
+                        ),
+                        timeout=120,
+                    )
+            uploaded = True
+            break
+        except Exception as e:
+            last_err = e
+            logger.warning("upload attempt %d failed: %s", attempt + 1, str(e)[:150])
+            await asyncio.sleep(3)
+
+    if uploaded:
+        await _safe_edit(status, f"✅ Done! (remaining today: {remaining(uid, prem)})")
         with open(HIST_FILE, "a") as hf:
             hf.write(f"{q.message.chat_id} | {url} | {action}\n")
-    except Exception as e:
-        logger.exception("upload fail")
-        await status.edit_text(f"❌ Upload failed: {e}")
-    finally:
-        try: os.remove(path)
-        except Exception: pass
+    else:
+        logger.warning("upload final failed: %s", last_err)
+        await _safe_edit(status, "⚠️ Upload failed due to network issue.\nPlease try again.")
+
+    try:
+        os.remove(path)
+    except Exception:
+        pass
