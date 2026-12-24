@@ -84,6 +84,23 @@ async def _cleanup_loop():
 
 async def _post_init(app):
     asyncio.create_task(_cleanup_loop())
+    try:
+        from telegram import BotCommand, MenuButtonCommands
+        cmds = [
+            BotCommand("start", "Start the bot"),
+            BotCommand("help", "How to use"),
+            BotCommand("premium", "Premium plans"),
+            BotCommand("history", "My downloads"),
+            BotCommand("queue", "Live queue"),
+            BotCommand("cancel", "Cancel current download"),
+            BotCommand("mystats", "My usage"),
+            BotCommand("settings", "Settings"),
+        ]
+        await app.bot.set_my_commands(cmds)
+        await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        log.info("commands + menu button set")
+    except Exception as e:
+        log.warning("menu setup fail: %s", e)
 
 
 def _build_app(cfg):
