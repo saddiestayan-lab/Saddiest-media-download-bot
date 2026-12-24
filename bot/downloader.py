@@ -81,6 +81,16 @@ def _height_candidates(h: int) -> list[Optional[str]]:
 def _format_candidates(kind: str) -> list[Optional[str]]:
     if kind == "audio":
         return ["bestaudio[ext=m4a]/bestaudio/best", "bestaudio/best", None]
+    if kind in ("best", "8k", "4320", "2160", "4k", "1440", "2k"):
+        m = {"8k": 4320, "4320": 4320, "2160": 2160, "4k": 2160, "1440": 1440, "2k": 1440}
+        if kind in m:
+            return _height_candidates(m[kind])
+        return [
+            "bestvideo+bestaudio/best",
+            "bestvideo[height<=2160]+bestaudio/best",
+            "best[height<=2160]/best",
+            None,
+        ]
     if kind.isdigit():
         return _height_candidates(int(kind))
     if kind == "video1080":

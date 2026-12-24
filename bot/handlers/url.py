@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HIST_FILE = os.path.join(os.getcwd(), "history.txt")
 META_TIMEOUT = 25
-DL_TIMEOUT = 180
+DL_TIMEOUT = 240
 MAX_DIRECT_MB = 48
 MAX_B2_MB = 2000
 _URL_CACHE: dict[str, str] = {}
@@ -59,7 +59,14 @@ def _short_token(url: str) -> str:
 def _quality_keyboard(token: str, prem: bool):
     rows = []
     if prem:
-        rows.append([InlineKeyboardButton("🎬 1080p Best Video", callback_data=f"dl:1080:{token}")])
+        rows.append([
+            InlineKeyboardButton("🔥 8K/4K Best (Doc)", callback_data=f"dl:docbest:{token}"),
+            InlineKeyboardButton("🎬 2K/4K (Doc)", callback_data=f"dl:doc2160:{token}"),
+        ])
+        rows.append([
+            InlineKeyboardButton("🎬 1440p 2K (Doc)", callback_data=f"dl:doc1440:{token}"),
+            InlineKeyboardButton("🎬 1080p Best", callback_data=f"dl:1080:{token}"),
+        ])
     rows.append([
         InlineKeyboardButton("📹 720p HD", callback_data=f"dl:720:{token}"),
         InlineKeyboardButton("📱 480p SD", callback_data=f"dl:480:{token}"),
@@ -69,7 +76,7 @@ def _quality_keyboard(token: str, prem: bool):
     return InlineKeyboardMarkup(rows)
 
 
-async def _send_via_b2(chat_msg, path: str, action: str, status):
+async def _send_via_b2(chat_msg, path: str, status):
     size_mb = os.path.getsize(path) / (1024 * 1024)
     if size_mb > MAX_B2_MB:
         await _safe_edit(status, f"⚠️ File {size_mb:.1f} MB — max limit {MAX_B2_MB} MB.")
@@ -151,8 +158,14 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
     if action == "cancel":
         await _safe_edit(q.message, "❎ Cancelled.")
         return
-    if action not in ("1080", "720", "480", "audio") or len(parts) < 3:
+    if len(parts) < 3:
         return
+
+    # allowed actions
+    allowed = ("480", "720", "1080", "1440", "2160", "audio", "docbest", "doc2160", "doc1440", "doc1080")
+    if action not in allowed:
+        return
+
     key = parts[2]
     url = _URL_CACHE.get(key) or key
     uid = q.from_user.id
@@ -163,19 +176,34 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
         await _safe_edit(q.message, "🔧 Bot is under maintenance. Please try again later.")
         return
     prem = is_premium(uid)
-    if action == "1080" and not prem:
-        await _safe_edit(q.message, "💎 1080p Best Video sirf Premium ke liye hai.\nUpgrade: /premium")
+
+    # Premium gating for 2K/4K/8K/doc
+    prem_only = ("1080", "1440", "2160", "docbest", "doc2160", "doc1440", "doc1080")
+    if action in prem_only and not prem:
+        await _safe_edit(q.message, "💎 1080p/2K/4K/8K aur Document quality sirf Premium ke liye hai.\nUpgrade: /premium")
         return
+
     ok, rem = check_and_inc(uid, prem)
     if not ok:
         await _safe_edit(q.message, "⚠️ Daily limit reached.\nUpgrade to Premium: /premium")
         return
 
-    kind = "audio" if action == "audio" else action
-    fmt = pick_best_audio_format() if action == "audio" else "video"
+    is_doc = action.startswith("doc")
+    if action == "audio":
+        kind = "audio"
+        fmt = pick_best_audio_format()
+    elif is_doc:
+        h = action.replace("doc", "") or "best"
+        kind = h if h != "1080" else "1080"
+        fmt = "video"
+    else:
+        kind = action
+        fmt = "video"
+
     job_id = uuid.uuid4().hex[:10]
     add_job(job_id, uid, q.message.chat_id, q.message.message_id, url, kind)
-    status = await q.message.reply_text(f"📥 Downloading ({action})...")
+    label = f"{action} (document)" if is_doc else action
+    status = await q.message.reply_text(f"📥 Downloading {label}...")
     out_dir = os.path.join(os.getcwd(), "temp")
     os.makedirs(out_dir, exist_ok=True)
 
@@ -213,9 +241,10 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
     file_token = uuid.uuid4().hex[:10]
     cache_file(file_token, path, uid)
 
+    # >48MB -> B2 link (document ya video dono ke liye)
     if size_mb > MAX_DIRECT_MB:
         update_job(job_id, status="b2_upload")
-        ok_b2 = await _send_via_b2(q.message, path, action, status)
+        ok_b2 = await _send_via_b2(q.message, path, status)
         remove_job(job_id)
         if ok_b2:
             with open(HIST_FILE, "a") as hf:
@@ -239,6 +268,14 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
                             audio=f, caption=os.path.basename(path)[:200],
                             read_timeout=90, write_timeout=90,
                             reply_markup=tools_keyboard(file_token),
+                        ), timeout=120,
+                    )
+                elif is_doc:
+                    await asyncio.wait_for(
+                        q.message.reply_document(
+                            document=f,
+                            caption=f"{os.path.basename(path)[:180]}\n💎 Original quality (no Telegram compression)",
+                            read_timeout=90, write_timeout=90,
                         ), timeout=120,
                     )
                 else:
