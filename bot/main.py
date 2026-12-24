@@ -13,6 +13,7 @@ from bot.middleware import RateLimiter
 from bot.db import init_db, log_error_db, get_errors_db, set_maintenance_db
 from bot.state_sync import restore_state, backup_state
 from bot.job_store import cleanup_expired, log_error, get_errors
+from bot.handlers.channel_wizard import start_wizard
 from bot.handlers import (
     start, help as help_h, message as msg_h, callbacks,
     history as hist_h, admin as admin_h, premium_pay,
@@ -172,7 +173,7 @@ def _build_app(cfg):
     app.add_handler(CommandHandler("maintenance", admin_h.maintenance))
 
     app.add_handler(CommandHandler("channels", admin_h.channels_cmd))
-    app.add_handler(CommandHandler("setchannel", admin_h.setchannel_cmd))
+    app.add_handler(CommandHandler("setchannel", start_wizard))
     app.add_handler(CommandHandler("setchatid", admin_h.setchatid_cmd))
     app.add_handler(CommandHandler("delchannel", admin_h.delchannel_cmd))
     app.add_handler(CommandHandler("forcejoin", admin_h.forcejoin_cmd))

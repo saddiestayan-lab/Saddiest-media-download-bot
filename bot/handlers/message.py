@@ -4,6 +4,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers import url as url_h
 from bot.force_join import is_joined, prompt_join
+from bot.handlers.channel_wizard import on_wizard_message
 
 ADMIN_ID = int(os.getenv("ADMIN_ID", "8992135882"))
 
@@ -15,16 +16,19 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if msg.photo:
         return
 
-    # Channel forward -> admin ko chat_id batao
-    fwd = msg.forward_from_chat
+    # wizard ko pehle priority do
+    if await on_wizard_message(update, context):
+        return
+
+    # channel forward -> chat_id auto-detect (admin)
+    fwd = getattr(msg, "forward_from_chat", None)
     if fwd and getattr(fwd, "type", "") == "channel":
         if update.effective_user and update.effective_user.id == ADMIN_ID:
             await msg.reply_text(
                 f"📌 Channel ID detected\n\n"
                 f"Name: {fwd.title}\n"
-                f"Chat ID: `{fwd.id}`\n\n"
-                f"Use `/channels` to see list, then `/setchatid <index> {fwd.id}`",
-                parse_mode="Markdown",
+                f"Chat ID: {fwd.id}\n\n"
+                f"/setchatid <index> {fwd.id} se set karo."
             )
             return
 

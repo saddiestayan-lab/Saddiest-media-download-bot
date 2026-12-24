@@ -1,6 +1,7 @@
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers import url as url_h, media_tools, premium_pay, settings as st_h, history as hist_h
+from bot.handlers.channel_wizard import on_wizard_callback
 from bot.force_join import is_joined, join_keyboard
 
 
@@ -9,6 +10,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not q or not q.data:
         return
     d = q.data
+    if await on_wizard_callback(update, context):
+        return
     if d.startswith("dl:"):
         await url_h.handle_download_callback(update, context)
         return
