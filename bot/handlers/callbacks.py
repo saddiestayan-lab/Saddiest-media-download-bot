@@ -1,6 +1,6 @@
 from telegram import Update
 from telegram.ext import ContextTypes
-from bot.handlers import url as url_h, media_tools, premium_pay, settings as st_h
+from bot.handlers import url as url_h, media_tools, premium_pay, settings as st_h, history as hist_h
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -34,7 +34,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await user_extra.on_queue(update, context)
         return
     if d == "history":
-        await q.message.reply_text("🎬 Use /history for last downloads.")
+        await hist_h.on_history(update, context)
         return
     if d == "help":
         from bot.handlers import help as help_h
