@@ -255,10 +255,10 @@ async def delchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def forcejoin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
-    try:
-        mode = update.message.text.split()[1].lower()
-        on = mode in ("on", "1", "true")
-        set_enabled(on)
-        await update.message.reply_text(f"📢 Force Join: {'ON' if on else 'OFF'}")
-    except Exception:
+    parts = (update.message.text or "").split()
+    if len(parts) < 2 or parts[1].lower() not in ("on", "off"):
         await update.message.reply_text("Usage: /forcejoin on|off")
+        return
+    on = parts[1].lower() == "on"
+    set_enabled(on)
+    await update.message.reply_text(f"📢 Force Join: {'ON' if on else 'OFF'}")
