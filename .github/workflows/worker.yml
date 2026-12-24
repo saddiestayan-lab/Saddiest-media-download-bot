@@ -1,14 +1,19 @@
-name: Saddiest Media Worker
+name: Saddiest Media Bot 24x7
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "0 */6 * * *"
+    - cron: "50 */5 * * *"
   workflow_dispatch:
 
+concurrency:
+  group: saddiest-bot
+  cancel-in-progress: false
+
 jobs:
-  worker:
+  run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +28,7 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
 
-      - name: Run queue worker
+      - name: Run full bot (polling)
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
@@ -36,4 +41,5 @@ jobs:
           B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-        run: python3 -m bot.worker_runner
+          YT_COOKIES_PATH: ${{ secrets.YT_COOKIES_PATH }}
+        run: python3 -m bot.main

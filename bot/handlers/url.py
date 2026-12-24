@@ -53,12 +53,17 @@ def _short_token(url: str) -> str:
     return tok
 
 
-def _keyboard(token: str):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎬 Best Video", callback_data=f"dl:video:{token}")],
-        [InlineKeyboardButton("🎵 Audio Only", callback_data=f"dl:audio:{token}")],
-        [InlineKeyboardButton("✖️ Cancel", callback_data="dl:cancel")],
+def _quality_keyboard(token: str, prem: bool):
+    rows = []
+    if prem:
+        rows.append([InlineKeyboardButton("🎬 1080p Best Video", callback_data=f"dl:1080:{token}")])
+    rows.append([
+        InlineKeyboardButton("📹 720p HD", callback_data=f"dl:720:{token}"),
+        InlineKeyboardButton("📱 480p SD", callback_data=f"dl:480:{token}"),
     ])
+    rows.append([InlineKeyboardButton("🎵 Audio Only", callback_data=f"dl:audio:{token}")])
+    rows.append([InlineKeyboardButton("✖️ Cancel", callback_data="dl:cancel")])
+    return InlineKeyboardMarkup(rows)
 
 
 async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -102,8 +107,9 @@ async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await _safe_edit(status, "🔴 Live streams are not supported.")
         return
     token = _short_token(meta.canonical_url)
-    caption = f"📺 {meta.title}\n👤 {meta.uploader or 'Unknown'}\n⏱️ {meta.duration}s"
-    await status.edit_text(caption[:1000], reply_markup=_keyboard(token))
+    prem = is_premium(uid)
+    caption = f"📺 {meta.title}\n👤 {meta.uploader or 'Unknown'}\n⏱️ {meta.duration}s\n\n👇 Quality select karo:"
+    await status.edit_text(caption[:1000], reply_markup=_quality_keyboard(token, prem))
 
 
 async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -118,7 +124,7 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
     if action == "cancel":
         await _safe_edit(q.message, "❎ Cancelled.")
         return
-    if action not in ("video", "audio") or len(parts) < 3:
+    if action not in ("1080", "720", "480", "audio") or len(parts) < 3:
         return
     key = parts[2]
     url = _URL_CACHE.get(key) or key
@@ -130,16 +136,19 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
         await _safe_edit(q.message, "🔧 Bot is under maintenance. Please try again later.")
         return
     prem = is_premium(uid)
+    if action == "1080" and not prem:
+        await _safe_edit(q.message, "💎 1080p Best Video sirf Premium ke liye hai.\nUpgrade: /premium")
+        return
     ok, rem = check_and_inc(uid, prem)
     if not ok:
-        await _safe_edit(q.message, "⚠️ Daily limit reached.\nUpgrade to Premium for unlimited downloads: /premium")
+        await _safe_edit(q.message, "⚠️ Daily limit reached.\nUpgrade to Premium: /premium")
         return
 
-    kind = "audio" if action == "audio" else ("video1080" if prem else "video")
+    kind = "audio" if action == "audio" else action
     fmt = pick_best_audio_format() if action == "audio" else "video"
     job_id = uuid.uuid4().hex[:10]
     add_job(job_id, uid, q.message.chat_id, q.message.message_id, url, kind)
-    status = await q.message.reply_text("📥 Downloading...")
+    status = await q.message.reply_text(f"📥 Downloading ({action})...")
     out_dir = os.path.join(os.getcwd(), "temp")
     os.makedirs(out_dir, exist_ok=True)
 

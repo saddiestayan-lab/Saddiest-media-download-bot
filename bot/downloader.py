@@ -69,21 +69,23 @@ def _ytdlp_opts(extra: Optional[dict] = None) -> dict:
     return opts
 
 
-def _format_candidates(kind: str) -> list[Optional[str]]:
-    if kind == "audio":
-        return ["bestaudio[ext=m4a]/bestaudio/best", "bestaudio/best", None]
-    if kind == "video1080":
-        return [
-            "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best[ext=mp4]/best",
-            "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-            None,
-        ]
+def _height_candidates(h: int) -> list[Optional[str]]:
     return [
-        "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4][height<=720]/best[ext=mp4]/best",
-        "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+        f"bestvideo[ext=mp4][height<={h}]+bestaudio[ext=m4a]/best[ext=mp4][height<={h}]/best[ext=mp4]/best",
+        f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
         "bestvideo+bestaudio/best",
         None,
     ]
+
+
+def _format_candidates(kind: str) -> list[Optional[str]]:
+    if kind == "audio":
+        return ["bestaudio[ext=m4a]/bestaudio/best", "bestaudio/best", None]
+    if kind.isdigit():
+        return _height_candidates(int(kind))
+    if kind == "video1080":
+        return _height_candidates(1080)
+    return _height_candidates(720)
 
 
 def fetch_metadata(raw_url: str) -> MediaMeta:
