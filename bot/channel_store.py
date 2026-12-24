@@ -7,19 +7,10 @@ FILE = os.path.join(os.getcwd(), "channel.json")
 DEFAULT = {
     "enabled": True,
     "channels": [
-        {
-            "name": "📢 Update Channel",
-            "url": "https://t.me/+OY3mHaUodR1kYzBl",
-            "chat_id": "",
-        },
-        {
-            "name": "🌐 Official Channel",
-            "url": "https://t.me/+EEs3YWwp-fZiOWM9",
-            "chat_id": "",
-        },
+        {"name": "📢 Update Channel", "url": "https://t.me/+OY3mHaUodR1kYzBl", "chat_id": ""},
+        {"name": "🌐 Official Channel", "url": "https://t.me/+EEs3YWwp-fZiOWM9", "chat_id": ""},
     ],
 }
-
 
 def _load() -> dict:
     if not os.path.exists(FILE):
@@ -40,7 +31,6 @@ def _load() -> dict:
     except Exception:
         return DEFAULT
 
-
 def _save(d: dict) -> None:
     try:
         with open(FILE, "w", encoding="utf-8") as f:
@@ -48,20 +38,16 @@ def _save(d: dict) -> None:
     except Exception as e:
         logger.warning("channel save fail: %s", e)
 
-
 def is_enabled() -> bool:
     return bool(_load().get("enabled", True))
-
 
 def set_enabled(on: bool) -> None:
     d = _load()
     d["enabled"] = bool(on)
     _save(d)
 
-
 def get_channels() -> list[dict]:
     return _load().get("channels", [])
-
 
 def add_channel(name: str, url: str, chat_id: str = "") -> None:
     d = _load()
@@ -77,7 +63,6 @@ def add_channel(name: str, url: str, chat_id: str = "") -> None:
     ch.append({"name": name, "url": url, "chat_id": chat_id})
     _save(d)
 
-
 def del_channel(index: int) -> bool:
     d = _load()
     ch = d.get("channels", [])
@@ -86,7 +71,6 @@ def del_channel(index: int) -> bool:
         _save(d)
         return True
     return False
-
 
 def set_chat_id(index: int, chat_id: str) -> bool:
     d = _load()

@@ -1,9 +1,11 @@
 from __future__ import annotations
 import os, json, time, logging
-from bot.channel_store import get_channels, add_channel, del_channel, set_chat_id, is_enabled, set_enabled
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.premium import add_premium, remove_premium, is_premium
+from bot.channel_store import (
+    get_channels, add_channel, del_channel, set_chat_id, is_enabled, set_enabled
+)
 
 logger = logging.getLogger(__name__)
 ADMIN_ID = int(os.getenv("ADMIN_ID", "8992135882"))
@@ -11,7 +13,6 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "8992135882"))
 BAN_FILE = os.path.join(os.getcwd(), "banned.json")
 MAINT_FILE = os.path.join(os.getcwd(), "maintenance.json")
 ERR_FILE = os.path.join(os.getcwd(), "errors.log")
-
 
 def _load_json(path: str, default):
     if not os.path.exists(path):
@@ -22,7 +23,6 @@ def _load_json(path: str, default):
     except Exception:
         return default
 
-
 def _save_json(path: str, data) -> None:
     try:
         with open(path, "w", encoding="utf-8") as f:
@@ -30,22 +30,18 @@ def _save_json(path: str, data) -> None:
     except Exception as e:
         logger.warning("save_json fail %s: %s", path, e)
 
-
 def is_banned(uid: int) -> bool:
     return str(uid) in (_load_json(BAN_FILE, {}) or {})
-
 
 def is_maintenance() -> bool:
     return bool((_load_json(MAINT_FILE, {}) or {}).get("on", False))
 
-
 def log_error(err: str) -> None:
     try:
         with open(ERR_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {err[:500]}\n")
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {str(err)[:500]}\n")
     except Exception:
         pass
-
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -54,15 +50,18 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🛠 Admin Panel\n\n"
         "/stats — quick stats\n"
         "/overview — full detailed stats\n"
-        "/broadcast <text> — sab users ko bhejo\n"
-        "/ban <uid> — user ban\n"
-        "/unban <uid> — unban\n"
-        "/addpremium <uid> [days] — premium add\n"
-        "/removepremium <uid> — premium remove\n"
+        "/broadcast <text>\n"
+        "/ban <uid> / /unban <uid>\n"
+        "/addpremium <uid> [days]\n"
+        "/removepremium <uid>\n"
         "/errors — recent errors\n"
-        "/maintenance on|off — maintenance mode\n"
+        "/maintenance on|off\n"
+        "/channels — force join list\n"
+        "/setchannel — add channel wizard\n"
+        "/setchatid <index> <chat_id>\n"
+        "/delchannel <index>\n"
+        "/forcejoin on|off"
     )
-
 
 async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -72,7 +71,7 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     hist_lines = 0
     hist_file = os.path.join(os.getcwd(), "history.txt")
     if os.path.exists(hist_file):
-        hist_lines = len(open(hist_file).read().splitlines())
+        hist_lines = len(open(hist_file, encoding="utf-8").read().splitlines())
     await update.effective_message.reply_text(
         f"📊 Bot Stats\n\n"
         f"👑 Premium users: {len(prem_data)}\n"
@@ -80,7 +79,6 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"🎬 Total downloads: {hist_lines}\n"
         f"🔧 Maintenance: {'ON' if is_maintenance() else 'OFF'}"
     )
-
 
 async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -92,7 +90,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     hist_file = os.path.join(os.getcwd(), "history.txt")
     uids = set()
     if os.path.exists(hist_file):
-        for line in open(hist_file).read().splitlines():
+        for line in open(hist_file, encoding="utf-8").read().splitlines():
             parts = line.split(" | ")
             if parts and parts[0].strip().isdigit():
                 uids.add(int(parts[0].strip()))
@@ -109,7 +107,6 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
             continue
     await update.message.reply_text(f"✅ Broadcast sent to {sent} users.")
 
-
 async def ban_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
@@ -121,7 +118,6 @@ async def ban_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"🚫 Banned: {uid}")
     except Exception:
         await update.message.reply_text("Usage: /ban <uid>")
-
 
 async def unban_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -135,7 +131,6 @@ async def unban_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         await update.message.reply_text("Usage: /unban <uid>")
 
-
 async def add_prem(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
@@ -143,11 +138,10 @@ async def add_prem(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = update.message.text.split()
         uid = int(parts[1])
         days = int(parts[2]) if len(parts) > 2 else 30
-        exp = add_premium(uid, days)
+        add_premium(uid, days)
         await update.message.reply_text(f"✅ Premium added: {uid} for {days} days")
     except Exception:
         await update.message.reply_text("Usage: /addpremium <uid> [days]")
-
 
 async def rem_prem(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -159,16 +153,14 @@ async def rem_prem(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         await update.message.reply_text("Usage: /removepremium <uid>")
 
-
 async def show_errors(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
     if not os.path.exists(ERR_FILE):
         await update.message.reply_text("✅ No errors logged.")
         return
-    lines = open(ERR_FILE).read().splitlines()[-15:]
+    lines = open(ERR_FILE, encoding="utf-8").read().splitlines()[-15:]
     await update.message.reply_text("⚠️ Recent errors:\n\n" + "\n".join(lines)[:3500])
-
 
 async def maintenance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -186,44 +178,18 @@ async def channels_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     chs = get_channels()
     if not chs:
-        await update.message.reply_text("No channels configured. Use /setchannel <name> | <url> | <chat_id>")
+        await update.message.reply_text("No channels configured. /setchannel se add karo.")
         return
     lines = [f"📢 Force Join: {'ON' if is_enabled() else 'OFF'}", "", "Channels:"]
     for i, ch in enumerate(chs):
         cid = ch.get("chat_id") or "—"
         lines.append(f"{i}. {ch.get('name')}\n   url: {ch.get('url')}\n   chat_id: {cid}")
-    lines.append("\nCommands:")
-    lines.append("/setchannel <name> | <url> | <chat_id> — add/update")
-    lines.append("/setchatid <index> <chat_id> — set chat_id")
-    lines.append("/delchannel <index> — delete")
-    lines.append("/forcejoin on|off — enable/disable")
-    await update.message.reply_text("\n".join(lines))
-
+    await update.message.reply_text("\n".join(lines)[:3500])
 
 async def setchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
-    parts = update.message.text.split(maxsplit=1)
-    if len(parts) < 2:
-        await update.message.reply_text(
-            "Usage: /setchannel <name> | <url> | <chat_id>\n"
-            "Example: /setchannel 📢 Update | https://t.me/+xxx | -1001234567890\n"
-            "⚠️ Bot ko channel me admin banao, warna verify fail hoga."
-        )
-        return
-    segs = [x.strip() for x in parts[1].split("|")]
-    if len(segs) < 2:
-        await update.message.reply_text("Format: <name> | <url> [| <chat_id>]")
-        return
-    name = segs[0]
-    url = segs[1]
-    chat_id = segs[2] if len(segs) >= 3 else ""
-    add_channel(name, url, chat_id)
-    await update.message.reply_text(
-        f"✅ Channel saved:\nName: {name}\nURL: {url}\nChat ID: {chat_id or '— (not set)'}\n\n"
-        f"Chat ID nikalne ke liye channel se koi bhi message bot ko forward kar."
-    )
-
+    await update.message.reply_text("Use /setchannel wizard ke liye (new version).")
 
 async def setchatid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -239,7 +205,6 @@ async def setchatid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         await update.message.reply_text("Usage: /setchatid <index> <chat_id>")
 
-
 async def delchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         return
@@ -251,7 +216,6 @@ async def delchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Invalid index.")
     except Exception:
         await update.message.reply_text("Usage: /delchannel <index>")
-
 
 async def forcejoin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:

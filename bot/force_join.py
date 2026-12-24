@@ -5,7 +5,6 @@ from bot.channel_store import get_channels, is_enabled
 
 logger = logging.getLogger(__name__)
 
-
 async def is_joined(bot: Bot, uid: int) -> bool:
     if not is_enabled():
         return True
@@ -15,17 +14,15 @@ async def is_joined(bot: Bot, uid: int) -> bool:
     for ch in channels:
         cid = (ch.get("chat_id") or "").strip()
         if not cid:
-            # private channel with no chat_id -> can't verify -> fail-open
             continue
         try:
             m = await bot.get_chat_member(chat_id=cid, user_id=uid)
             if m.status not in ("member", "administrator", "creator"):
                 return False
         except Exception as e:
-            logger.warning("force_join check fail (%s) for %s — allowing user", e, cid)
+            logger.warning("force_join check fail (%s): %s", cid, e)
             continue
     return True
-
 
 def join_keyboard() -> InlineKeyboardMarkup:
     rows = []
@@ -36,7 +33,6 @@ def join_keyboard() -> InlineKeyboardMarkup:
             rows.append([InlineKeyboardButton(name, url=url)])
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="fj:check")])
     return InlineKeyboardMarkup(rows)
-
 
 async def prompt_join(msg) -> None:
     chs = get_channels()

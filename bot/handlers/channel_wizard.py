@@ -7,7 +7,6 @@ from bot.channel_store import add_channel
 logger = logging.getLogger(__name__)
 ADMIN_ID = int(os.getenv("ADMIN_ID", "8992135882"))
 
-
 async def _check_bot_admin(bot, chat_id) -> bool:
     try:
         me = await bot.get_me()
@@ -17,14 +16,12 @@ async def _check_bot_admin(bot, chat_id) -> bool:
         logger.warning("bot admin check fail %s: %s", chat_id, e)
         return False
 
-
 async def _get_chat_info(bot, chat_ref):
     try:
         return await bot.get_chat(chat_ref)
     except Exception as e:
         logger.warning("get_chat fail %s: %s", chat_ref, e)
         return None
-
 
 def _type_kb():
     return InlineKeyboardMarkup([
@@ -33,7 +30,6 @@ def _type_kb():
         [InlineKeyboardButton("✖️ Cancel", callback_data="cw:cancel")],
     ])
 
-
 def _method_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🆔 Enter Chat ID", callback_data="cw:chatid"),
@@ -41,20 +37,16 @@ def _method_kb():
         [InlineKeyboardButton("✖️ Cancel", callback_data="cw:cancel")],
     ])
 
-
 def _confirm_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✅ Confirm & Save", callback_data="cw:confirm"),
          InlineKeyboardButton("✖️ Cancel", callback_data="cw:cancel")],
     ])
 
-
 def _extract_forwarded_channel(msg):
-    # legacy field
     fwd = getattr(msg, "forward_from_chat", None)
     if fwd and getattr(fwd, "type", "") == "channel":
         return fwd
-    # Bot API 7+ forward_origin
     orig = getattr(msg, "forward_origin", None)
     if orig:
         chat = getattr(orig, "chat", None)
@@ -64,7 +56,6 @@ def _extract_forwarded_channel(msg):
             return orig.sender_chat
     return None
 
-
 async def start_wizard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user or user.id != ADMIN_ID:
@@ -72,38 +63,29 @@ async def start_wizard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["cw"] = {"step": "await_name"}
     await update.effective_message.reply_text(
         "📢 Add Force-Join Channel\n\n"
-        "Step 1/5: Custom button name bhej (jo user ko dikhega)\n"
-        "Example: 📢 Update Channel\n\n"
-        "Cancel karne ke liye /cancel bhej"
+        "Step 1/5: Custom button name bhej\nExample: 📢 Update Channel\n\n"
+        "Cancel ke liye /cancel"
     )
-
 
 async def _verify_and_confirm(update, context, chat_ref: str, msg_src):
     bot = context.bot
     state = context.user_data.get("cw") or {}
     ref = (chat_ref or "").strip()
-
     if ref and not ref.startswith("@") and not ref.startswith("-") and not ref.lstrip("-").isdigit():
         ref = "@" + ref
 
     chat = await _get_chat_info(bot, ref)
     if not chat:
         await msg_src.reply_text(
-            "❌ Channel nahi mila.\n\n"
-            "Possible reasons:\n"
-            "1. Username / Chat ID galat hai\n"
-            "2. Bot us channel me admin nahi hai"
+            "❌ Channel nahi mila.\n1. Username/Chat ID galat\n2. Bot admin nahi hai"
         )
         context.user_data["cw"] = None
         return
 
-    is_admin = await _check_bot_admin(bot, chat.id)
-    if not is_admin:
+    if not await _check_bot_admin(bot, chat.id):
         await msg_src.reply_text(
             "❌ First make Bot to admin in your channel\n\n"
-            "Steps:\n"
-            "Channel → Administrators → Add Admin → Bot select → Save\n\n"
-            "Phir /setchannel dobara chalao."
+            "Channel → Administrators → Add Admin → Bot → Save\nPhir /setchannel dobara chalao."
         )
         context.user_data["cw"] = None
         return
@@ -128,7 +110,6 @@ async def _verify_and_confirm(update, context, chat_ref: str, msg_src):
         reply_markup=_confirm_kb(),
     )
 
-
 async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     user = update.effective_user
     if not user or user.id != ADMIN_ID:
@@ -139,7 +120,6 @@ async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     msg = update.effective_message
     if not msg:
         return False
-
     if msg.text and msg.text.startswith("/"):
         return False
 
@@ -193,13 +173,10 @@ async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     return False
 
-
 async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     q = update.callback_query
     if not q or not q.data or not q.data.startswith("cw:"):
         return False
-    # callbacks.py pehle hi answer kar chuka hai
-
     state = (context.user_data or {}).get("cw")
     if not state:
         await q.message.reply_text("Wizard expired. /setchannel dobara chalao.")
@@ -220,9 +197,7 @@ async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         state["step"] = "await_link"
         context.user_data["cw"] = state
         try:
-            await q.message.edit_text(
-                "Step 3/5: Private channel ka invite link bhej\nExample: https://t.me/+xxxxx"
-            )
+            await q.message.edit_text("Step 3/5: Private channel invite link bhej\nExample: https://t.me/+xxxxx")
         except Exception:
             await q.message.reply_text("Step 3/5: Private channel invite link bhej")
         return True
@@ -232,9 +207,7 @@ async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         state["step"] = "await_username"
         context.user_data["cw"] = state
         try:
-            await q.message.edit_text(
-                "Step 3/5: Channel username bhej\nExample: @saddiestupdates"
-            )
+            await q.message.edit_text("Step 3/5: Channel username bhej\nExample: @saddiestupdates")
         except Exception:
             await q.message.reply_text("Step 3/5: Channel username bhej")
         return True
@@ -252,7 +225,7 @@ async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         state["step"] = "await_forward"
         context.user_data["cw"] = state
         try:
-            await q.message.edit_text("Step 4/5: Us channel se koi bhi message yahan forward karo")
+            await q.message.edit_text("Step 4/5: Us channel se message yahan forward karo")
         except Exception:
             await q.message.reply_text("Step 4/5: Channel se message forward karo")
         return True
@@ -268,10 +241,7 @@ async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         context.user_data["cw"] = None
         try:
             await q.message.edit_text(
-                f"✅ Force-Join Channel added successfully!\n\n"
-                f"Name: {name}\n"
-                f"Chat ID: {cid}\n"
-                f"Link: {url}"
+                f"✅ Force-Join Channel added successfully!\n\nName: {name}\nChat ID: {cid}\nLink: {url}"
             )
         except Exception:
             await q.message.reply_text("✅ Channel add ho gaya.")

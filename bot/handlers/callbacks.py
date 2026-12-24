@@ -1,9 +1,9 @@
+from __future__ import annotations
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers import url as url_h, media_tools, premium_pay, settings as st_h, history as hist_h
 from bot.handlers.channel_wizard import on_wizard_callback
 from bot.force_join import is_joined, join_keyboard
-
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
@@ -11,12 +11,24 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     d = q.data
     if await on_wizard_callback(update, context):
+        try:
+            await q.answer()
+        except Exception:
+            pass
         return
+    await q.answer()
+
     if d.startswith("dl:"):
         await url_h.handle_download_callback(update, context)
         return
     if d.startswith("mt:"):
         await media_tools.on_tools_callback(update, context)
+        return
+    if d.startswith("pay:"):
+        await premium_pay.on_pay_callback(update, context)
+        return
+    if d.startswith("st:"):
+        await st_h.on_settings_cb(update, context)
         return
     if d == "fj:check":
         uid = q.from_user.id
@@ -26,21 +38,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 await q.message.reply_text("✅ Verified! Ab link bhejo.")
         else:
-            await q.answer("❌ Abhi sab channels join nahi kiye.", show_alert=True)
+            try:
+                await q.answer("❌ Abhi sab channels join nahi kiye.", show_alert=True)
+            except Exception:
+                pass
             try:
                 await q.message.edit_reply_markup(reply_markup=join_keyboard())
             except Exception:
                 pass
         return
-    if d.startswith("pay:"):
-        await q.answer()
-        await premium_pay.on_pay_callback(update, context)
-        return
-    if d.startswith("st:"):
-        await q.answer()
-        await st_h.on_settings_cb(update, context)
-        return
-    await q.answer()
     if d == "dl":
         await q.message.reply_text("🔗 Send me a video URL to download.")
         return

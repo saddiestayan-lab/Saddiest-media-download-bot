@@ -1,6 +1,8 @@
 from __future__ import annotations
 import asyncio, logging, os, time
-from telegram import Update, BotCommand, MenuButtonCommands
+from telegram import (
+    Update, BotCommand, BotCommandScopeChat, BotCommandScopeDefault, MenuButtonCommands
+)
 from telegram.ext import (
     ApplicationBuilder, MessageHandler, CallbackQueryHandler,
     CommandHandler, filters, ContextTypes,
@@ -10,9 +12,9 @@ from telegram.request import HTTPXRequest
 from bot.config import load_config
 from bot.logger import setup_logging
 from bot.middleware import RateLimiter
-from bot.db import init_db, log_error_db, get_errors_db, set_maintenance_db
+from bot.db import init_db, log_error_db
 from bot.state_sync import restore_state, backup_state
-from bot.job_store import cleanup_expired, log_error, get_errors
+from bot.job_store import cleanup_expired, log_error
 from bot.handlers.channel_wizard import start_wizard
 from bot.handlers import (
     start, help as help_h, message as msg_h, callbacks,
@@ -22,38 +24,29 @@ from bot.handlers import (
 
 log = setup_logging("INFO")
 
-
 async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start.handle_start(update, context)
-
 
 async def on_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await help_h.handle_help(update, context)
 
-
 async def on_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await hist_h.on_history(update, context)
-
 
 async def on_premium(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await premium_pay.show_premium(update, context)
 
-
 async def on_settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await st_h.on_settings(update, context)
-
 
 async def on_queue(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await user_extra.on_queue(update, context)
 
-
 async def on_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await user_extra.on_cancel(update, context)
 
-
 async def on_mystats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await user_extra.on_user_stats(update, context)
-
 
 async def on_error(update, context: ContextTypes.DEFAULT_TYPE):
     log.exception("handler_error", exc_info=context.error)
@@ -62,7 +55,6 @@ async def on_error(update, context: ContextTypes.DEFAULT_TYPE):
         await log_error_db(str(context.error), "handler")
     except Exception:
         pass
-
 
 async def _cleanup_loop():
     while True:
@@ -82,7 +74,6 @@ async def _cleanup_loop():
             pass
         await asyncio.sleep(1800)
 
-
 async def _state_backup_loop():
     while True:
         try:
@@ -91,13 +82,17 @@ async def _state_backup_loop():
         except Exception:
             pass
 
-
 async def _post_init(app):
-    await asyncio.to_thread(restore_state)
-    await init_db()
     try:
-        from telegram import BotCommandScopeChat, BotCommandScopeDefault
+        await asyncio.to_thread(restore_state)
+    except Exception as e:
+        log.warning("state restore error: %s", e)
+    try:
+        await init_db()
+    except Exception as e:
+        log.warning("db init error: %s", e)
 
+    try:
         user_cmds = [
             BotCommand("start", "Start the bot"),
             BotCommand("help", "How to use"),
@@ -108,7 +103,6 @@ async def _post_init(app):
             BotCommand("mystats", "My usage"),
             BotCommand("settings", "Settings"),
         ]
-
         admin_cmds = user_cmds + [
             BotCommand("admin", "Admin panel"),
             BotCommand("overview", "Full A-Z stats"),
@@ -121,22 +115,24 @@ async def _post_init(app):
             BotCommand("errors", "Recent errors"),
             BotCommand("maintenance", "Maintenance on/off"),
             BotCommand("channels", "Force join channels"),
-            BotCommand("setchannel", "Add/update channel"),
+            BotCommand("setchannel", "Add channel wizard"),
             BotCommand("setchatid", "Set channel chat_id"),
             BotCommand("delchannel", "Delete channel"),
             BotCommand("forcejoin", "Force join on/off"),
         ]
-
         await app.bot.set_my_commands(user_cmds, scope=BotCommandScopeDefault())
         admin_id = int(os.getenv("ADMIN_ID", "8992135882"))
-        await app.bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=admin_id))
+        try:
+            await app.bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=admin_id))
+        except Exception as e:
+            log.warning("admin menu scope fail: %s", e)
         await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
         log.info("menus set: users=%d, admin=%d", len(user_cmds), len(admin_cmds))
     except Exception as e:
         log.warning("menu setup fail: %s", e)
+
     asyncio.create_task(_cleanup_loop())
     asyncio.create_task(_state_backup_loop())
-
 
 def _build_app(cfg):
     req = HTTPXRequest(connection_pool_size=8, connect_timeout=30.0, read_timeout=180.0, write_timeout=180.0, pool_timeout=30.0)
@@ -163,26 +159,25 @@ def _build_app(cfg):
 
     app.add_handler(CommandHandler("admin", admin_h.admin_panel))
     app.add_handler(CommandHandler("overview", ov_h.on_overview))
+    app.add_handler(CommandHandler("stats", admin_h.stats))
     app.add_handler(CommandHandler("broadcast", admin_h.broadcast))
     app.add_handler(CommandHandler("addpremium", admin_h.add_prem))
     app.add_handler(CommandHandler("removepremium", admin_h.rem_prem))
-    app.add_handler(CommandHandler("stats", admin_h.stats))
     app.add_handler(CommandHandler("ban", admin_h.ban_user))
     app.add_handler(CommandHandler("unban", admin_h.unban_user))
     app.add_handler(CommandHandler("errors", admin_h.show_errors))
     app.add_handler(CommandHandler("maintenance", admin_h.maintenance))
-
     app.add_handler(CommandHandler("channels", admin_h.channels_cmd))
     app.add_handler(CommandHandler("setchannel", start_wizard))
     app.add_handler(CommandHandler("setchatid", admin_h.setchatid_cmd))
     app.add_handler(CommandHandler("delchannel", admin_h.delchannel_cmd))
     app.add_handler(CommandHandler("forcejoin", admin_h.forcejoin_cmd))
+
     app.add_handler(CallbackQueryHandler(callbacks.on_callback))
     app.add_handler(MessageHandler(filters.PHOTO, premium_pay.on_photo))
     app.add_handler(MessageHandler(filters.ALL, msg_h.on_message))
     app.add_error_handler(on_error)
     return app
-
 
 def main():
     cfg = load_config()
@@ -199,7 +194,6 @@ def main():
         except Exception as e:
             log.warning("network/runtime error: %s — retrying in 10s", e)
             time.sleep(10)
-
 
 if __name__ == "__main__":
     main()
