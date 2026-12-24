@@ -9,12 +9,15 @@ from bot.limits import check_and_inc, remaining
 from bot.handlers.admin import is_banned, is_maintenance
 from bot.job_store import add_job, update_job, remove_job, is_cancelled, cache_file, log_error
 from bot.handlers.media_tools import tools_keyboard
+from bot.storage_b2 import upload_file, presigned_url
 
 logger = logging.getLogger(__name__)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 HIST_FILE = os.path.join(os.getcwd(), "history.txt")
 META_TIMEOUT = 25
 DL_TIMEOUT = 180
+MAX_DIRECT_MB = 48
+MAX_B2_MB = 2000
 _URL_CACHE: dict[str, str] = {}
 
 
@@ -64,6 +67,30 @@ def _quality_keyboard(token: str, prem: bool):
     rows.append([InlineKeyboardButton("🎵 Audio Only", callback_data=f"dl:audio:{token}")])
     rows.append([InlineKeyboardButton("✖️ Cancel", callback_data="dl:cancel")])
     return InlineKeyboardMarkup(rows)
+
+
+async def _send_via_b2(chat_msg, path: str, action: str, status):
+    size_mb = os.path.getsize(path) / (1024 * 1024)
+    if size_mb > MAX_B2_MB:
+        await _safe_edit(status, f"⚠️ File {size_mb:.1f} MB — max limit {MAX_B2_MB} MB.")
+        return False
+    await _safe_edit(status, f"⬆️ File {size_mb:.1f} MB — B2 pe upload ho rahi hai...")
+    key_name = f"{uuid.uuid4().hex[:10]}_{os.path.basename(path)}"
+    key = await asyncio.to_thread(upload_file, path, key_name, "temp/")
+    if not key:
+        await _safe_edit(status, "⚠️ B2 upload failed. Please try again.")
+        return False
+    link = await asyncio.to_thread(presigned_url, key, 86400 * 3)
+    if not link:
+        await _safe_edit(status, "⚠️ Link generate failed.")
+        return False
+    await chat_msg.reply_text(
+        f"✅ Ready ({size_mb:.1f} MB)\n\n"
+        f"📥 Download link (3 din valid):\n{link}\n\n"
+        f"Note: 50MB+ file Telegram direct upload pe nahi ja sakti, isliye B2 secure link bheja hai."
+    )
+    await _safe_edit(status, "✅ Done! (B2 link bheja)")
+    return True
 
 
 async def handle_url_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -182,12 +209,25 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
         await _safe_edit(status, "⚠️ Couldn't download this media right now.\nPlease try again later.")
         return
 
-    update_job(job_id, status="uploading")
     size_mb = os.path.getsize(path) / (1024 * 1024)
-    await _safe_edit(status, f"⬆️ Uploading ({size_mb:.1f} MB)...")
-
     file_token = uuid.uuid4().hex[:10]
     cache_file(file_token, path, uid)
+
+    if size_mb > MAX_DIRECT_MB:
+        update_job(job_id, status="b2_upload")
+        ok_b2 = await _send_via_b2(q.message, path, action, status)
+        remove_job(job_id)
+        if ok_b2:
+            with open(HIST_FILE, "a") as hf:
+                hf.write(f"{q.message.chat_id} | {url} | {action}\n")
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+        return
+
+    update_job(job_id, status="uploading")
+    await _safe_edit(status, f"⬆️ Uploading ({size_mb:.1f} MB)...")
     uploaded = False
     last_err = None
     for attempt in range(3):
@@ -196,23 +236,19 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
                 if action == "audio":
                     await asyncio.wait_for(
                         q.message.reply_audio(
-                            audio=f,
-                            caption=os.path.basename(path)[:200],
+                            audio=f, caption=os.path.basename(path)[:200],
                             read_timeout=90, write_timeout=90,
                             reply_markup=tools_keyboard(file_token),
-                        ),
-                        timeout=120,
+                        ), timeout=120,
                     )
                 else:
                     await asyncio.wait_for(
                         q.message.reply_video(
-                            video=f,
-                            caption=os.path.basename(path)[:200],
+                            video=f, caption=os.path.basename(path)[:200],
                             supports_streaming=True,
                             read_timeout=90, write_timeout=90,
                             reply_markup=tools_keyboard(file_token),
-                        ),
-                        timeout=120,
+                        ), timeout=120,
                     )
             uploaded = True
             break

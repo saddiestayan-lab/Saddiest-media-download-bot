@@ -17,7 +17,7 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📤 *I'll send you the video*\n\n"
         "✨ *Features*\n"
         "⚡ 1800+ sites supported\n"
-        "💾 1 MB to 2 GB files storage supported\n\n"
+        "💾 1 MB to 2 GB files supported (B2 link)\n\n"
         "🌙 *Saddiest Media DW* — fast, clean, unlimited.",
         reply_markup=kb,
         parse_mode="Markdown"

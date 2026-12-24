@@ -4,6 +4,8 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from bot.job_store import get_cached_file
 from bot import processor
+from bot.storage_b2 import upload_file, presigned_url
+import uuid
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_MB = 48
@@ -120,9 +122,20 @@ async def on_tools_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     size_mb = os.path.getsize(out) / (1024 * 1024)
     if size_mb > MAX_UPLOAD_MB:
-        await status.edit_text(
-            f"⚠️ Result file {size_mb:.1f} MB — Telegram limit is {MAX_UPLOAD_MB} MB.\nTry a shorter clip."
-        )
+        await status.edit_text(f"⬆️ File {size_mb:.1f} MB — B2 pe upload ho rahi hai...")
+        key_name = f"{uuid.uuid4().hex[:10]}_{os.path.basename(out)}"
+        key = await asyncio.to_thread(upload_file, out, key_name, "temp/")
+        if key:
+            link = await asyncio.to_thread(presigned_url, key, 86400 * 3)
+            if link:
+                await q.message.reply_text(
+                    f"✅ Result ready ({size_mb:.1f} MB)\n\n📥 Link (3 din valid):\n{link}"
+                )
+                await status.edit_text("✅ Done! (B2 link bheja)")
+            else:
+                await status.edit_text("⚠️ Link generate failed.")
+        else:
+            await status.edit_text("⚠️ B2 upload failed.")
         if out != src:
             try:
                 os.remove(out)
