@@ -16,7 +16,7 @@ from bot.job_store import cleanup_expired, log_error, get_errors
 from bot.handlers import (
     start, help as help_h, message as msg_h, callbacks,
     history as hist_h, admin as admin_h, premium_pay,
-    settings as st_h, user_extra,
+    settings as st_h, user_extra, overview as ov_h,
 )
 
 log = setup_logging("INFO")
@@ -137,6 +137,7 @@ def _build_app(cfg):
     app.add_handler(CommandHandler("mystats", on_mystats))
 
     app.add_handler(CommandHandler("admin", admin_h.admin_panel))
+    app.add_handler(CommandHandler("overview", ov_h.on_overview))
     app.add_handler(CommandHandler("broadcast", admin_h.broadcast))
     app.add_handler(CommandHandler("addpremium", admin_h.add_prem))
     app.add_handler(CommandHandler("removepremium", admin_h.rem_prem))

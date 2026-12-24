@@ -51,7 +51,8 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await update.effective_message.reply_text(
         "🛠 Admin Panel\n\n"
-        "/stats — bot stats\n"
+        "/stats — quick stats\n"
+        "/overview — full detailed stats\n"
         "/broadcast <text> — sab users ko bhejo\n"
         "/ban <uid> — user ban\n"
         "/unban <uid> — unban\n"
