@@ -18,11 +18,11 @@ async def _check_bot_admin(bot, chat_id) -> bool:
         return False
 
 
-async def _get_chat_info(bot, chat_id_or_username):
+async def _get_chat_info(bot, chat_ref):
     try:
-        return await bot.get_chat(chat_id_or_username)
+        return await bot.get_chat(chat_ref)
     except Exception as e:
-        logger.warning("get_chat fail %s: %s", chat_id_or_username, e)
+        logger.warning("get_chat fail %s: %s", chat_ref, e)
         return None
 
 
@@ -49,6 +49,22 @@ def _confirm_kb():
     ])
 
 
+def _extract_forwarded_channel(msg):
+    # legacy field
+    fwd = getattr(msg, "forward_from_chat", None)
+    if fwd and getattr(fwd, "type", "") == "channel":
+        return fwd
+    # Bot API 7+ forward_origin
+    orig = getattr(msg, "forward_origin", None)
+    if orig:
+        chat = getattr(orig, "chat", None)
+        if chat and getattr(chat, "type", "") == "channel":
+            return chat
+        if getattr(orig, "type", "") == "channel" and getattr(orig, "sender_chat", None):
+            return orig.sender_chat
+    return None
+
+
 async def start_wizard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user or user.id != ADMIN_ID:
@@ -57,26 +73,25 @@ async def start_wizard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "📢 Add Force-Join Channel\n\n"
         "Step 1/5: Custom button name bhej (jo user ko dikhega)\n"
-        "Example: `📢 Update Channel`\n\n"
+        "Example: 📢 Update Channel\n\n"
         "Cancel karne ke liye /cancel bhej"
     )
 
 
-async def _verify_and_confirm(update, context, chat_id_raw: str, msg_src):
+async def _verify_and_confirm(update, context, chat_ref: str, msg_src):
     bot = context.bot
     state = context.user_data.get("cw") or {}
-    try:
-        chat_id_int = int(chat_id_raw)
-    except Exception:
-        await msg_src.reply_text("❌ Chat ID number hona chahiye (jaise -1001234567890).")
-        return
+    ref = (chat_ref or "").strip()
 
-    chat = await _get_chat_info(bot, chat_id_int)
+    if ref and not ref.startswith("@") and not ref.startswith("-") and not ref.lstrip("-").isdigit():
+        ref = "@" + ref
+
+    chat = await _get_chat_info(bot, ref)
     if not chat:
         await msg_src.reply_text(
             "❌ Channel nahi mila.\n\n"
             "Possible reasons:\n"
-            "1. Chat ID galat hai\n"
+            "1. Username / Chat ID galat hai\n"
             "2. Bot us channel me admin nahi hai"
         )
         context.user_data["cw"] = None
@@ -96,8 +111,11 @@ async def _verify_and_confirm(update, context, chat_id_raw: str, msg_src):
     state["chat_id"] = str(chat.id)
     state["real_name"] = chat.title
     if state.get("type") == "public":
-        uname = (chat.username or state.get("username_input", "")).lstrip("@")
-        state["url"] = f"https://t.me/{uname}"
+        uname = (chat.username or "").lstrip("@")
+        if uname:
+            state["url"] = f"https://t.me/{uname}"
+        elif not state.get("url"):
+            state["url"] = f"https://t.me/{ref.lstrip('@')}"
     context.user_data["cw"] = state
 
     await msg_src.reply_text(
@@ -112,7 +130,6 @@ async def _verify_and_confirm(update, context, chat_id_raw: str, msg_src):
 
 
 async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    """Returns True if message was consumed by wizard."""
     user = update.effective_user
     if not user or user.id != ADMIN_ID:
         return False
@@ -123,18 +140,17 @@ async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not msg:
         return False
 
-    # commands ko wizard consume na kare
     if msg.text and msg.text.startswith("/"):
         return False
 
     step = state.get("step")
 
     if step == "await_forward":
-        fwd = getattr(msg, "forward_from_chat", None)
-        if not fwd or getattr(fwd, "type", "") != "channel":
+        ch = _extract_forwarded_channel(msg)
+        if not ch:
             await msg.reply_text("❌ Channel se koi message yahan forward karo.")
             return True
-        await _verify_and_confirm(update, context, str(fwd.id), msg)
+        await _verify_and_confirm(update, context, str(ch.id), msg)
         return True
 
     if step == "await_chatid":
@@ -148,12 +164,7 @@ async def on_wizard_message(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         if not msg.text:
             await msg.reply_text("❌ Username text me bhej.")
             return True
-        uname = msg.text.strip()
-        if not uname.startswith("@") and not uname.startswith("-"):
-            uname = "@" + uname
-        state["username_input"] = uname
-        context.user_data["cw"] = state
-        await _verify_and_confirm(update, context, uname, msg)
+        await _verify_and_confirm(update, context, msg.text.strip(), msg)
         return True
 
     if step == "await_link":
