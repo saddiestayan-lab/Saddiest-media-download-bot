@@ -19,6 +19,7 @@ from bot.handlers import (
     settings as st_h, user_extra,
 )
 from bot.job_store import cleanup_expired, get_active_jobs, log_error, get_errors
+from bot.state_sync import restore_state, backup_state
 
 log = setup_logging("INFO")
 
@@ -82,8 +83,24 @@ async def _cleanup_loop():
         await asyncio.sleep(1800)
 
 
+
+async def _state_backup_loop():
+    while True:
+        try:
+            await asyncio.sleep(20)
+            await asyncio.to_thread(backup_state)
+        except Exception:
+            pass
+
+
 async def _post_init(app):
+    try:
+        await asyncio.to_thread(restore_state)
+        log.info("state restore complete")
+    except Exception as e:
+        log.warning("state restore error: %s", e)
     asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(_state_backup_loop())
     try:
         from telegram import BotCommand, MenuButtonCommands
         cmds = [
