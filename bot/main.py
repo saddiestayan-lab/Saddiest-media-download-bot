@@ -171,6 +171,11 @@ def _build_app(cfg):
     app.add_handler(CommandHandler("errors", admin_h.show_errors))
     app.add_handler(CommandHandler("maintenance", admin_h.maintenance))
 
+    app.add_handler(CommandHandler("channels", admin_h.channels_cmd))
+    app.add_handler(CommandHandler("setchannel", admin_h.setchannel_cmd))
+    app.add_handler(CommandHandler("setchatid", admin_h.setchatid_cmd))
+    app.add_handler(CommandHandler("delchannel", admin_h.delchannel_cmd))
+    app.add_handler(CommandHandler("forcejoin", admin_h.forcejoin_cmd))
     app.add_handler(CallbackQueryHandler(callbacks.on_callback))
     app.add_handler(MessageHandler(filters.PHOTO, premium_pay.on_photo))
     app.add_handler(MessageHandler(filters.ALL, msg_h.on_message))
