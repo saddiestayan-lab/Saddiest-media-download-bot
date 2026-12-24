@@ -95,7 +95,9 @@ async def _post_init(app):
     await asyncio.to_thread(restore_state)
     await init_db()
     try:
-        cmds = [
+        from telegram import BotCommandScopeChat, BotCommandScopeDefault
+
+        user_cmds = [
             BotCommand("start", "Start the bot"),
             BotCommand("help", "How to use"),
             BotCommand("premium", "Premium plans"),
@@ -105,8 +107,30 @@ async def _post_init(app):
             BotCommand("mystats", "My usage"),
             BotCommand("settings", "Settings"),
         ]
-        await app.bot.set_my_commands(cmds)
+
+        admin_cmds = user_cmds + [
+            BotCommand("admin", "Admin panel"),
+            BotCommand("overview", "Full A-Z stats"),
+            BotCommand("stats", "Quick stats"),
+            BotCommand("broadcast", "Broadcast message"),
+            BotCommand("addpremium", "Add premium"),
+            BotCommand("removepremium", "Remove premium"),
+            BotCommand("ban", "Ban user"),
+            BotCommand("unban", "Unban user"),
+            BotCommand("errors", "Recent errors"),
+            BotCommand("maintenance", "Maintenance on/off"),
+            BotCommand("channels", "Force join channels"),
+            BotCommand("setchannel", "Add/update channel"),
+            BotCommand("setchatid", "Set channel chat_id"),
+            BotCommand("delchannel", "Delete channel"),
+            BotCommand("forcejoin", "Force join on/off"),
+        ]
+
+        await app.bot.set_my_commands(user_cmds, scope=BotCommandScopeDefault())
+        admin_id = int(os.getenv("ADMIN_ID", "8992135882"))
+        await app.bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=admin_id))
         await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        log.info("menus set: users=%d, admin=%d", len(user_cmds), len(admin_cmds))
     except Exception as e:
         log.warning("menu setup fail: %s", e)
     asyncio.create_task(_cleanup_loop())
