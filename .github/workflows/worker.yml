@@ -28,6 +28,22 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
 
+      - name: Create .env from secrets
+        run: |
+          cat > .env << ENVEOF
+          BOT_TOKEN=${{ secrets.BOT_TOKEN }}
+          ADMIN_ID=${{ secrets.ADMIN_ID }}
+          DATABASE_URL=${{ secrets.DATABASE_URL }}
+          UPSTASH_REDIS_URL=${{ secrets.UPSTASH_REDIS_URL }}
+          UPSTASH_REDIS_TOKEN=${{ secrets.UPSTASH_REDIS_TOKEN }}
+          B2_KEY_ID=${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY=${{ secrets.B2_APP_KEY }}
+          B2_BUCKET=${{ secrets.B2_BUCKET }}
+          B2_ENDPOINT=${{ secrets.B2_ENDPOINT }}
+          TELEGRAM_API_ID=${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH=${{ secrets.TELEGRAM_API_HASH }}
+          ENVEOF
+
       - name: Run full bot (polling)
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
@@ -41,5 +57,4 @@ jobs:
           B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          YT_COOKIES_PATH: ${{ secrets.YT_COOKIES_PATH }}
         run: python3 -m bot.main
