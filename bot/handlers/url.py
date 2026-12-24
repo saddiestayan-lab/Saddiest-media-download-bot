@@ -10,6 +10,7 @@ from bot.handlers.admin import is_banned, is_maintenance
 from bot.job_store import add_job, update_job, remove_job, is_cancelled, cache_file, log_error
 from bot.handlers.media_tools import tools_keyboard
 from bot.storage_b2 import upload_file, presigned_url
+from bot.force_join import is_joined, join_keyboard
 
 logger = logging.getLogger(__name__)
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -175,6 +176,11 @@ async def handle_download_callback(update: Update, context: ContextTypes.DEFAULT
     if is_maintenance() and uid != 8992135882:
         await _safe_edit(q.message, "🔧 Bot is under maintenance. Please try again later.")
         return
+    if not await is_joined(context.bot, uid):
+        await _safe_edit(q.message, "📢 Pehle saare channels join karo, phir download karo.")
+        await q.message.reply_text("📢 Join required:", reply_markup=join_keyboard())
+        return
+
     prem = is_premium(uid)
 
     # Premium gating for 2K/4K/8K/doc

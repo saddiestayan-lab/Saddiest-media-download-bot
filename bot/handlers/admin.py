@@ -179,3 +179,86 @@ async def maintenance(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"🔧 Maintenance: {'ON' if on else 'OFF'}")
     except Exception:
         await update.message.reply_text("Usage: /maintenance on|off")
+
+async def channels_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    chs = get_channels()
+    if not chs:
+        await update.message.reply_text("No channels configured. Use /setchannel <name> | <url> | <chat_id>")
+        return
+    lines = [f"📢 Force Join: {'ON' if is_enabled() else 'OFF'}", "", "Channels:"]
+    for i, ch in enumerate(chs):
+        cid = ch.get("chat_id") or "—"
+        lines.append(f"{i}. {ch.get('name')}\n   url: {ch.get('url')}\n   chat_id: {cid}")
+    lines.append("\nCommands:")
+    lines.append("/setchannel <name> | <url> | <chat_id> — add/update")
+    lines.append("/setchatid <index> <chat_id> — set chat_id")
+    lines.append("/delchannel <index> — delete")
+    lines.append("/forcejoin on|off — enable/disable")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def setchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    parts = update.message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await update.message.reply_text(
+            "Usage: /setchannel <name> | <url> | <chat_id>\n"
+            "Example: /setchannel 📢 Update | https://t.me/+xxx | -1001234567890\n"
+            "⚠️ Bot ko channel me admin banao, warna verify fail hoga."
+        )
+        return
+    segs = [x.strip() for x in parts[1].split("|")]
+    if len(segs) < 2:
+        await update.message.reply_text("Format: <name> | <url> [| <chat_id>]")
+        return
+    name = segs[0]
+    url = segs[1]
+    chat_id = segs[2] if len(segs) >= 3 else ""
+    add_channel(name, url, chat_id)
+    await update.message.reply_text(
+        f"✅ Channel saved:\nName: {name}\nURL: {url}\nChat ID: {chat_id or '— (not set)'}\n\n"
+        f"Chat ID nikalne ke liye channel se koi bhi message bot ko forward kar."
+    )
+
+
+async def setchatid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    try:
+        parts = update.message.text.split()
+        idx = int(parts[1])
+        cid = parts[2].strip()
+        if set_chat_id(idx, cid):
+            await update.message.reply_text(f"✅ Chat ID set for channel #{idx}: {cid}")
+        else:
+            await update.message.reply_text("❌ Invalid index.")
+    except Exception:
+        await update.message.reply_text("Usage: /setchatid <index> <chat_id>")
+
+
+async def delchannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    try:
+        idx = int(update.message.text.split()[1])
+        if del_channel(idx):
+            await update.message.reply_text(f"✅ Channel #{idx} deleted.")
+        else:
+            await update.message.reply_text("❌ Invalid index.")
+    except Exception:
+        await update.message.reply_text("Usage: /delchannel <index>")
+
+
+async def forcejoin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    try:
+        mode = update.message.text.split()[1].lower()
+        on = mode in ("on", "1", "true")
+        set_enabled(on)
+        await update.message.reply_text(f"📢 Force Join: {'ON' if on else 'OFF'}")
+    except Exception:
+        await update.message.reply_text("Usage: /forcejoin on|off")

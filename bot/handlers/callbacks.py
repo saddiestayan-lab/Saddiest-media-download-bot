@@ -1,6 +1,7 @@
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.handlers import url as url_h, media_tools, premium_pay, settings as st_h, history as hist_h
+from bot.force_join import is_joined, join_keyboard
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -13,6 +14,20 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if d.startswith("mt:"):
         await media_tools.on_tools_callback(update, context)
+        return
+    if d == "fj:check":
+        uid = q.from_user.id
+        if await is_joined(context.bot, uid):
+            try:
+                await q.message.edit_text("✅ Verified! Ab link bhejo aur download karo.")
+            except Exception:
+                await q.message.reply_text("✅ Verified! Ab link bhejo.")
+        else:
+            await q.answer("❌ Abhi sab channels join nahi kiye.", show_alert=True)
+            try:
+                await q.message.edit_reply_markup(reply_markup=join_keyboard())
+            except Exception:
+                pass
         return
     if d.startswith("pay:"):
         await q.answer()
