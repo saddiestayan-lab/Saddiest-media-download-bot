@@ -1,77 +1,120 @@
 from __future__ import annotations
+import asyncio
 import logging
+import os
 import time
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder, MessageHandler, CallbackQueryHandler, CommandHandler, filters, ContextTypes
+    ApplicationBuilder, MessageHandler, CallbackQueryHandler,
+    CommandHandler, filters, ContextTypes,
 )
 from telegram.request import HTTPXRequest
+
 from bot.config import load_config
 from bot.logger import setup_logging
 from bot.middleware import RateLimiter
-from bot.handlers import start, help as help_h, message as msg_h, callbacks, history as hist_h, admin as admin_h, premium_h, settings as st_h, user_extra
+from bot.handlers import (
+    start, help as help_h, message as msg_h, callbacks,
+    history as hist_h, admin as admin_h, premium_pay,
+    settings as st_h, user_extra,
+)
+from bot.job_store import cleanup_expired, get_active_jobs, log_error, get_errors
 
 log = setup_logging("INFO")
+
 
 async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start.handle_start(update, context)
 
+
 async def on_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await help_h.handle_help(update, context)
+
 
 async def on_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await hist_h.on_history(update, context)
 
+
 async def on_premium(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await premium_h.show_premium(update, context)
+    await premium_pay.show_premium(update, context)
+
 
 async def on_settings(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await st_h.on_settings(update, context)
 
+
+async def on_queue(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await user_extra.on_queue(update, context)
+
+
+async def on_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await user_extra.on_cancel(update, context)
+
+
+async def on_mystats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await user_extra.on_user_stats(update, context)
+
+
 async def on_error(update, context: ContextTypes.DEFAULT_TYPE):
     log.exception("handler_error", exc_info=context.error)
+    try:
+        log_error(str(context.error), "handler")
+    except Exception:
+        pass
+
+
+async def _cleanup_loop():
+    while True:
+        try:
+            cleanup_expired(3600)
+            tmp = os.path.join(os.getcwd(), "temp")
+            if os.path.isdir(tmp):
+                now = time.time()
+                for f in os.listdir(tmp):
+                    p = os.path.join(tmp, f)
+                    try:
+                        if os.path.isfile(p) and now - os.path.getmtime(p) > 7200:
+                            os.remove(p)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        await asyncio.sleep(1800)
+
+
+async def _post_init(app):
+    asyncio.create_task(_cleanup_loop())
+
 
 def _build_app(cfg):
     req = HTTPXRequest(
-        connection_pool_size=8,
-        connect_timeout=30.0,
-        read_timeout=300.0,
-        write_timeout=300.0,
-        pool_timeout=30.0,
+        connection_pool_size=8, connect_timeout=30.0,
+        read_timeout=180.0, write_timeout=180.0, pool_timeout=30.0,
     )
     get_updates_req = HTTPXRequest(
-        connection_pool_size=4,
-        connect_timeout=30.0,
-        read_timeout=60.0,
-        write_timeout=60.0,
-        pool_timeout=30.0,
+        connection_pool_size=4, connect_timeout=30.0,
+        read_timeout=60.0, write_timeout=60.0, pool_timeout=30.0,
     )
     app = (
         ApplicationBuilder()
         .token(cfg.bot_token)
         .request(req)
         .get_updates_request(get_updates_req)
+        .post_init(_post_init)
         .build()
     )
     app.bot_data["config"] = cfg
     app.bot_data["limiter"] = RateLimiter()
-    async def on_queue(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        await user_extra.on_queue(update, context)
-
-    async def on_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        await user_extra.on_cancel(update, context)
-
-    async def on_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        await user_extra.on_user_stats(update, context)
 
     app.add_handler(CommandHandler("start", on_start))
-    app.add_handler(CommandHandler("queue", on_queue))
-    app.add_handler(CommandHandler("cancel", on_cancel))
-    app.add_handler(CommandHandler("mystats", on_my_stats))
     app.add_handler(CommandHandler("help", on_help))
     app.add_handler(CommandHandler("history", on_history))
     app.add_handler(CommandHandler("premium", on_premium))
     app.add_handler(CommandHandler("settings", on_settings))
+    app.add_handler(CommandHandler("queue", on_queue))
+    app.add_handler(CommandHandler("cancel", on_cancel))
+    app.add_handler(CommandHandler("mystats", on_mystats))
+
     app.add_handler(CommandHandler("admin", admin_h.admin_panel))
     app.add_handler(CommandHandler("broadcast", admin_h.broadcast))
     app.add_handler(CommandHandler("addpremium", admin_h.add_prem))
@@ -83,9 +126,11 @@ def _build_app(cfg):
     app.add_handler(CommandHandler("maintenance", admin_h.maintenance))
 
     app.add_handler(CallbackQueryHandler(callbacks.on_callback))
+    app.add_handler(MessageHandler(filters.PHOTO, premium_pay.on_photo))
     app.add_handler(MessageHandler(filters.ALL, msg_h.on_message))
     app.add_error_handler(on_error)
     return app
+
 
 def main():
     cfg = load_config()
@@ -104,6 +149,7 @@ def main():
         except Exception as e:
             log.warning("network/runtime error: %s — retrying in 10s", e)
             time.sleep(10)
+
 
 if __name__ == "__main__":
     main()
