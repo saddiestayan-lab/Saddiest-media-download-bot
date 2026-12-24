@@ -2,3 +2,9 @@ __pycache__/
 *.pyc
 temp/
 .env
+bot.log
+bot.pid
+history.txt
+limits.json
+premium.json
+devices.json
