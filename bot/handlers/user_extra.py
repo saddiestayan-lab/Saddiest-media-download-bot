@@ -28,6 +28,12 @@ async def on_queue(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # agar channel wizard chal raha hai toh use cancel karo
+    if (context.user_data or {}).get("cw"):
+        context.user_data["cw"] = None
+        if update.effective_message:
+            await update.effective_message.reply_text("❎ Wizard cancelled.")
+        return
     uid = update.effective_user.id
     n = 0
     for j in get_active_jobs():

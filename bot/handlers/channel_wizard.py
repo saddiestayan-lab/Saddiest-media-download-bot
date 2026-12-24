@@ -198,7 +198,7 @@ async def on_wizard_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     q = update.callback_query
     if not q or not q.data or not q.data.startswith("cw:"):
         return False
-    await q.answer()
+    # callbacks.py pehle hi answer kar chuka hai
 
     state = (context.user_data or {}).get("cw")
     if not state:
